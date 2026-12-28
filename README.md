@@ -13,6 +13,17 @@ This varient contains all functionality including printing A4-56, printing from 
 Default printing format selected in this is 100x25 which is 2x1 (cols x rows) TVS labels of size 2 inch x 1 inch each.
 This format uses blue color icon and after building this is renamed to TVS executable instead of VTBarcode.
 
+## VTExcelMaintainance utility
+
+The separate [VTExcelMaintainance utility](ExcelMaintenance/README.md) inspects
+allocated/available slots, extends the three-sheet Busy entry workbook, and
+generates versioned continuation workbooks. It uses Visual Studio 2005, C# 2.0,
+.NET Framework 2.0, and standard Windows Forms controls. Installed desktop Excel
+2007 or later is required; the label-printing application is unchanged.
+
+The [implementation and testing plan](ExcelMaintenance/IMPLEMENTATION.md)
+describes numbering, protection, safe saves, and acceptance checks.
+
 ## Rate calculator
 
 The standalone [VT Rate Calculator](Rate%20Calculator/README.md) provides a
