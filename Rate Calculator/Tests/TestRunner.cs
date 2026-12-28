@@ -18,6 +18,7 @@ namespace RateCalculator
                 TestInvalidModelInputs();
                 TestForm();
                 TestKeyboardFlow();
+                TestLeavingCostPrice();
                 Console.WriteLine("PASS: " + assertions + " assertions.");
                 return 0;
             }
@@ -157,6 +158,20 @@ namespace RateCalculator
                 Check(grid.Rows[4].IsNewRow, "Blank placeholder not calculated");
                 Check(form.Controls.Find("Status", true)[0].Text.IndexOf("Calculated 4 item(s)") == 0, "Calculated item count");
 
+                grid.ClearSelection();
+                grid.Rows[0].Cells["Result5"].Selected = true;
+                Check((string)grid.GetClipboardContent().GetData(DataFormats.UnicodeText) == "645",
+                    "Copy single calculated value without heading");
+                grid.ClearSelection();
+                for (int row = 0; row < 2; row++)
+                {
+                    for (int column = 2; column < 6; column++)
+                        grid.Rows[row].Cells[column].Selected = true;
+                }
+                Check((string)grid.GetClipboardContent().GetData(DataFormats.UnicodeText)
+                    == "645\t755\t785\t1650\r\n455\t535\t555\t1170",
+                    "Copy selected calculated matrix without column names");
+
                 Box(form, "AdditionMRP").Text = "10";
                 CheckEmptyResults(grid);
                 Calculate(form);
@@ -168,7 +183,8 @@ namespace RateCalculator
                 Check(Result(grid, 1, "5") == "495", "Shared percentage applied");
 
                 grid.Rows[0].Cells["CostPrice"].Value = "100";
-                CheckEmptyResults(grid);
+                Check(Result(grid, 0, "5") == "", "Edited row invalidated");
+                Check(Result(grid, 1, "5") == "495", "Other row preserved on edit");
                 string[] additions = new string[] { "10", "20", "30", "40" };
                 string[] percentages = new string[] { "10", "20", "30", "40" };
                 string[] customResults = new string[] { "125", "145", "170", "295" };
@@ -206,12 +222,12 @@ namespace RateCalculator
                 grid.Rows[3].Cells["CostPrice"].Value = "475";
                 Calculate(form);
                 grid.Rows.RemoveAt(1);
-                CheckEmptyResults(grid);
+                Check(Result(grid, 0, "5") != "" && Result(grid, 1, "5") != "", "Delete preserves other results");
                 Check(Convert.ToInt32(grid.Rows[1].Cells["Item"].Value) == 2, "Renumber after delete");
                 Calculate(form);
                 Check(form.Controls.Find("Status", true)[0].Text.IndexOf("Calculated 3 item(s)") == 0, "Delete updates item count");
                 grid.Rows.Add(null, "580");
-                CheckEmptyResults(grid);
+                Check(Result(grid, 0, "5") != "" && Result(grid, 3, "5") == "", "Add preserves existing results");
                 Calculate(form);
                 Check(form.Controls.Find("Status", true)[0].Text.IndexOf("Calculated 4 item(s)") == 0, "Add updates item count");
 
@@ -293,6 +309,56 @@ namespace RateCalculator
             Check((bool)method.Invoke(control, arguments), "Shortcut handled: " + key);
         }
 
+        private static void TestLeavingCostPrice()
+        {
+            using (MainForm form = new MainForm())
+            {
+                form.Show();
+                form.Activate();
+                Application.DoEvents();
+                string[] names = new string[] { "5", "6", "7", "MRP" };
+                string[] percentages = new string[] { "11", "30", "35", "110" };
+                for (int i = 0; i < names.Length; i++)
+                    Box(form, "Percentage" + names[i]).Text = percentages[i];
+                DataGridView grid = (DataGridView)form.Controls.Find("Items", true)[0];
+                grid.Rows.Add(null, "580");
+                grid.Rows.Add(null, "410");
+                Calculate(form);
+                int otherChanges = 0;
+                grid.CellValueChanged += delegate(object sender, DataGridViewCellEventArgs e)
+                {
+                    if (e.RowIndex == 1 && e.ColumnIndex >= 2)
+                        otherChanges++;
+                };
+                grid.CurrentCell = grid.Rows[0].Cells["CostPrice"];
+                grid.BeginEdit(true);
+                ((TextBox)grid.EditingControl).Text = "590";
+                grid.CurrentCell = grid.Rows[1].Cells["CostPrice"];
+                Check(Result(grid, 0, "MRP") == "1680", "Changing cells commits and recalculates edited row");
+                grid.CurrentCell = grid.Rows[0].Cells["CostPrice"];
+                grid.BeginEdit(true);
+                ((TextBox)grid.EditingControl).Text = "475";
+                System.Reflection.MethodInfo dialogKey = grid.GetType().GetMethod("ProcessDialogKey",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                dialogKey.Invoke(grid, new object[] { Keys.Tab });
+                Check(Result(grid, 0, "MRP") == "1355", "Tab recalculates edited row");
+                grid.CurrentCell = grid.Rows[0].Cells["CostPrice"];
+                grid.BeginEdit(true);
+                ((TextBox)grid.EditingControl).Text = "580";
+                Box(form, "Percentage5").Focus();
+                Check(Result(grid, 0, "MRP") == "1650", "Leaving grid for another control recalculates");
+                Check(otherChanges == 0, "Mouse and Tab edit completion never rewrite other rows");
+                grid.CurrentCell = grid.Rows[0].Cells["CostPrice"];
+                grid.BeginEdit(true);
+                ((TextBox)grid.EditingControl).Text = "invalid";
+                grid.CurrentCell = grid.Rows[1].Cells["CostPrice"];
+                Check(Result(grid, 0, "MRP") == "", "Invalid leave clears only edited row");
+                Check(Result(grid, 1, "MRP") == "1170", "Invalid leave preserves other rows");
+                Check(grid.CurrentCell.RowIndex == 1, "Validation does not steal cell navigation");
+                Check(grid.Rows[0].ErrorText != "", "Invalid leave reports row error");
+            }
+        }
+
         private static void TestKeyboardFlow()
         {
             using (MainForm form = new MainForm())
@@ -309,6 +375,7 @@ namespace RateCalculator
                     Box(form, "Percentage" + names[i]).Text = values[i];
                     PressCommand(Box(form, "Percentage" + names[i]), Keys.Enter);
                 }
+
                 DataGridView grid = (DataGridView)form.Controls.Find("Items", true)[0];
                 Check(grid.ContainsFocus && grid.CurrentCell.RowIndex == 0
                     && grid.CurrentCell.ColumnIndex == 1, "MRP Enter focuses first cost price");
@@ -317,6 +384,8 @@ namespace RateCalculator
                 PressCommand(grid.EditingControl, Keys.Enter);
                 Check(grid.CurrentCell.RowIndex == 1 && grid.CurrentCell.ColumnIndex == 1, "Enter advances row");
                 Check(Convert.ToString(grid.Rows[0].Cells["CostPrice"].Value) == "580", "Enter commits cost");
+                Check(Result(grid, 0, "5") == "645" && Result(grid, 0, "MRP") == "1650",
+                    "Enter calculates added item without F2 or button");
                 ((TextBox)grid.EditingControl).Text = "410";
                 PressCommand(grid.EditingControl, Keys.F2);
                 Check(Result(grid, 0, "MRP") == "1650", "F2 calculates first item");
@@ -338,9 +407,40 @@ namespace RateCalculator
                     System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
                 Check((bool)gridKey.Invoke(grid, new object[] { new KeyEventArgs(Keys.Enter) }), "Grid Enter handled");
                 Check(grid.CurrentCell.RowIndex == 3, "Repeated Enter advances another row");
+                Check(Result(grid, 2, "MRP") == "1680", "Enter calculates subsequent added item");
                 ((TextBox)grid.EditingControl).Text = "475";
                 PressCommand(grid, Keys.F2);
                 Check(Result(grid, 2, "MRP") == "1680" && Result(grid, 3, "MRP") == "1355", "Keyboard-entered matrix");
+                int otherResultChanges = 0;
+                DataGridViewCellEventHandler observeOtherResults = delegate(object sender, DataGridViewCellEventArgs e)
+                {
+                    if (e.RowIndex > 0 && e.ColumnIndex >= 2)
+                        otherResultChanges++;
+                };
+                grid.CellValueChanged += observeOtherResults;
+                grid.CurrentCell = grid.Rows[0].Cells["CostPrice"];
+                grid.BeginEdit(true);
+                ((TextBox)grid.EditingControl).Text = "590";
+                PressCommand(grid.EditingControl, Keys.Enter);
+                Check(Result(grid, 0, "5") == "655" && Result(grid, 0, "MRP") == "1680",
+                    "Enter recalculates modified item");
+                Check(Result(grid, 1, "MRP") == "1170" && Result(grid, 3, "MRP") == "1355",
+                    "Other item results remain calculated after advancing");
+                Check(otherResultChanges == 0, "Editing and calculating one row never writes other result cells");
+                grid.CellValueChanged -= observeOtherResults;
+                ((TextBox)grid.EditingControl).Text = "invalid";
+                PressCommand(grid.EditingControl, Keys.Enter);
+                Check(grid.CurrentCell.RowIndex == 1, "Invalid Enter does not advance");
+                Check(form.Controls.Find("Status", true)[0].Text.IndexOf("Item 2 cost price:") == 0,
+                    "Automatic calculation reports invalid cost");
+                Check(Result(grid, 1, "5") == "", "Invalid edited row remains blank");
+                Check(Result(grid, 0, "MRP") == "1680" && Result(grid, 3, "MRP") == "1355",
+                    "Invalid edited row preserves other results");
+                grid.CurrentCell = grid.Rows[0].Cells["CostPrice"];
+                grid.BeginEdit(true);
+                ((TextBox)grid.EditingControl).Text = "580";
+                PressCommand(grid.EditingControl, Keys.Enter);
+                Check(Result(grid, 0, "MRP") == "1650", "Valid row calculates despite invalid cost in another row");
                 ClearAndCheck(form, grid, names);
                 Check(Box(form, "Percentage5").Focused, "Clear restores keyboard flow");
                 Box(form, "Percentage5").Text = "11";

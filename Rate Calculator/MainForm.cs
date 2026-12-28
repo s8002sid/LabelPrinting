@@ -12,10 +12,12 @@ namespace RateCalculator
         private readonly TextBox[] percentages = new TextBox[4];
         private readonly Label status = new Label();
         private readonly string[] rateNames = new string[] { "5", "6", "7", "MRP" };
+        private bool committingEdit;
 
         public MainForm()
         {
-            Text = "VT Rate Calculator";
+            string version = typeof(MainForm).Assembly.GetName().Version.ToString(3);
+            Text = "VT Rate Calculator v" + version;
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(800, 640);
@@ -36,7 +38,7 @@ namespace RateCalculator
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 45F));
             Controls.Add(layout);
 
-            Label heading = CreateLabel("VT Rate Calculator");
+            Label heading = CreateLabel("VT Rate Calculator v" + version);
             heading.Font = new Font(Font, FontStyle.Bold);
             layout.Controls.Add(heading, 0, 0);
 
@@ -70,7 +72,7 @@ namespace RateCalculator
             items.AllowUserToOrderColumns = false;
             items.RowHeadersWidth = 30;
             items.BackgroundColor = SystemColors.Window;
-            items.ClipboardCopyMode = DataGridViewClipboardCopyMode.EnableAlwaysIncludeHeaderText;
+            items.ClipboardCopyMode = DataGridViewClipboardCopyMode.EnableWithoutHeaderText;
             string[] columnNames = new string[] { "Item", "CostPrice", "Result5", "Result6", "Result7", "ResultMRP" };
             string[] headings = new string[] { "Sno.", "Cost price", "5", "6", "7", "MRP" };
             for (int i = 0; i < columnNames.Length; i++)
@@ -92,7 +94,7 @@ namespace RateCalculator
                 items.Columns.Add(column);
             }
             items.CellValueChanged += CostPriceChanged;
-            items.CellBeginEdit += CostPriceEditStarted;
+            items.CellEndEdit += CostPriceEditFinished;
             items.RowsAdded += ItemRowsChanged;
             items.RowsRemoved += ItemRowsChanged;
             items.EnterPressed += NextItem;
@@ -116,12 +118,12 @@ namespace RateCalculator
             actions.Controls.Add(clear);
             layout.Controls.Add(actions, 0, 3);
 
-            Label formula = CreateLabel("Enter: 5% -> 6% -> 7% -> MRP% -> first cost price; then next row.\r\nF2: Calculate all items from any field.\r\n5 / 6 / 7 use cost price. MRP uses rate 7. Round to a whole number, then up to a multiple of 5.");
+            Label formula = CreateLabel("Enter: 5% -> 6% -> 7% -> MRP% -> first cost price; then next row.\r\nLeave an edited cost price (Enter / Tab / click): Calculate only this row. F2: Calculate all items.\r\n5 / 6 / 7 use cost price. MRP uses rate 7. Round to a whole number, then up to a multiple of 5.");
             formula.Dock = DockStyle.Fill;
             layout.Controls.Add(formula, 0, 4);
             status.Name = "Status";
             status.Dock = DockStyle.Fill;
-            status.Text = "Enter each cost price in a new row, then Calculate all items.";
+            status.Text = "Enter each cost price and press Enter to calculate automatically.";
             layout.Controls.Add(status, 0, 5);
         }
 
@@ -164,7 +166,7 @@ namespace RateCalculator
         private void NextItem(object sender, EventArgs e)
         {
             int rowIndex = items.CurrentCell == null ? 0 : items.CurrentCell.RowIndex;
-            if (!items.EndEdit())
+            if (!CommitCostPrice())
             {
                 status.ForeColor = Color.Firebrick;
                 status.Text = "Finish editing the cost price before moving to the next row.";
@@ -172,6 +174,8 @@ namespace RateCalculator
             }
             if (rowIndex == items.NewRowIndex)
                 items.Rows.Add();
+            if (!CalculateRows(rowIndex, 1))
+                return;
             FocusCostPrice(rowIndex + 1);
         }
 
@@ -199,12 +203,14 @@ namespace RateCalculator
         {
             ClearResults();
             status.ForeColor = SystemColors.ControlText;
-            status.Text = "Inputs changed. Click Calculate to update all rates.";
+            status.Text = "Inputs changed. Press Enter in cost price or F2 to update all rates.";
         }
 
         private void ClearClicked(object sender, EventArgs e)
         {
-            items.CancelEdit();
+            committingEdit = true;
+            try { items.CancelEdit(); }
+            finally { committingEdit = false; }
             items.Rows.Clear();
             for (int i = 0; i < rateNames.Length; i++)
             {
@@ -222,21 +228,39 @@ namespace RateCalculator
             {
                 if (row.IsNewRow)
                     continue;
-                row.ErrorText = "";
-                for (int i = 2; i < items.Columns.Count; i++)
-                    row.Cells[i].Value = null;
+                ClearRowResults(row);
             }
+        }
+
+        private void ClearRowResults(DataGridViewRow row)
+        {
+            row.ErrorText = "";
+            for (int i = 2; i < items.Columns.Count; i++)
+                row.Cells[i].Value = null;
         }
 
         private void CostPriceChanged(object sender, DataGridViewCellEventArgs e)
         {
-            if (e.ColumnIndex == 1)
-                InputChanged(sender, e);
+            if (e.ColumnIndex == 1 && e.RowIndex >= 0)
+            {
+                ClearRowResults(items.Rows[e.RowIndex]);
+                status.ForeColor = SystemColors.ControlText;
+                status.Text = "Cost price changed. Leave the cell to calculate this row.";
+            }
         }
 
-        private void CostPriceEditStarted(object sender, DataGridViewCellCancelEventArgs e)
+        private bool CommitCostPrice()
         {
-            InputChanged(sender, e);
+            committingEdit = true;
+            try { return items.EndEdit(); }
+            finally { committingEdit = false; }
+        }
+
+        private void CostPriceEditFinished(object sender, DataGridViewCellEventArgs e)
+        {
+            if (!committingEdit && e.ColumnIndex == 1 && e.RowIndex >= 0
+                && !items.Rows[e.RowIndex].IsNewRow)
+                CalculateRows(e.RowIndex, 1, false);
         }
 
         private void ItemRowsChanged(object sender, EventArgs e)
@@ -246,7 +270,6 @@ namespace RateCalculator
                 if (!row.IsNewRow)
                     row.Cells[0].Value = row.Index + 1;
             }
-            InputChanged(sender, e);
         }
 
         private bool ReadNumber(string text, string fieldName, out decimal value)
@@ -261,12 +284,15 @@ namespace RateCalculator
             return true;
         }
 
-        private bool ReadInput(TextBox input, string fieldName, out decimal value)
+        private bool ReadInput(TextBox input, string fieldName, bool focusErrors, out decimal value)
         {
             if (!ReadNumber(input.Text, fieldName, out value))
             {
-                input.Focus();
-                input.SelectAll();
+                if (focusErrors)
+                {
+                    input.Focus();
+                    input.SelectAll();
+                }
                 return false;
             }
             return true;
@@ -274,7 +300,7 @@ namespace RateCalculator
 
         private void CalculateClicked(object sender, EventArgs e)
         {
-            if (!items.EndEdit())
+            if (!CommitCostPrice())
             {
                 status.ForeColor = Color.Firebrick;
                 status.Text = "Finish editing the cost price before calculating.";
@@ -288,28 +314,42 @@ namespace RateCalculator
                 status.Text = "Enter at least one item's cost price.";
                 return;
             }
+            CalculateRows(0, itemCount);
+        }
 
+        private bool CalculateRows(int firstRow, int itemCount)
+        {
+            return CalculateRows(firstRow, itemCount, true);
+        }
+
+        private bool CalculateRows(int firstRow, int itemCount, bool focusErrors)
+        {
+            for (int i = firstRow; i < firstRow + itemCount; i++)
+                ClearRowResults(items.Rows[i]);
             decimal[] additionValues = new decimal[4];
             decimal[] percentageValues = new decimal[4];
             for (int i = 0; i < rateNames.Length; i++)
             {
-                if (!ReadInput(additions[i], "Rate " + rateNames[i] + " addition", out additionValues[i])
-                    || !ReadInput(percentages[i], "Rate " + rateNames[i] + " percentage", out percentageValues[i]))
-                    return;
+                if (!ReadInput(additions[i], "Rate " + rateNames[i] + " addition", focusErrors, out additionValues[i])
+                    || !ReadInput(percentages[i], "Rate " + rateNames[i] + " percentage", focusErrors, out percentageValues[i]))
+                    return false;
             }
 
             decimal[,] calculated = new decimal[itemCount, 4];
             for (int rowIndex = 0; rowIndex < itemCount; rowIndex++)
             {
-                DataGridViewRow row = items.Rows[rowIndex];
+                DataGridViewRow row = items.Rows[firstRow + rowIndex];
                 decimal cost;
                 if (!ReadNumber(Convert.ToString(row.Cells[1].Value, CultureInfo.CurrentCulture),
-                    "Item " + (rowIndex + 1) + " cost price", out cost))
+                    "Item " + (firstRow + rowIndex + 1) + " cost price", out cost))
                 {
                     row.ErrorText = status.Text;
-                    items.CurrentCell = row.Cells[1];
-                    items.Focus();
-                    return;
+                    if (focusErrors)
+                    {
+                        items.CurrentCell = row.Cells[1];
+                        items.Focus();
+                    }
+                    return false;
                 }
                 try
                 {
@@ -320,19 +360,20 @@ namespace RateCalculator
                 catch (OverflowException)
                 {
                     status.ForeColor = Color.Firebrick;
-                    status.Text = "Item " + (rowIndex + 1) + ": calculation too large. Reduce cost price, addition or percentage.";
+                    status.Text = "Item " + (firstRow + rowIndex + 1) + ": calculation too large. Reduce cost price, addition or percentage.";
                     row.ErrorText = status.Text;
-                    return;
+                    return false;
                 }
             }
 
             for (int rowIndex = 0; rowIndex < itemCount; rowIndex++)
             {
                 for (int i = 0; i < rateNames.Length; i++)
-                    items.Rows[rowIndex].Cells[i + 2].Value = calculated[rowIndex, i].ToString("0", CultureInfo.CurrentCulture);
+                    items.Rows[firstRow + rowIndex].Cells[i + 2].Value = calculated[rowIndex, i].ToString("0", CultureInfo.CurrentCulture);
             }
             status.ForeColor = Color.DarkGreen;
             status.Text = "Calculated " + itemCount + " item(s). Results are read-only.";
+            return true;
         }
     }
 

@@ -1,5 +1,8 @@
 # VT Rate Calculator
 
+Current release: **1.0.0**, displayed in the window title and heading.
+Executable version metadata is maintained in `Properties\AssemblyInfo.cs`.
+
 Standalone Windows Forms application for **Visual Studio 2005, C# 2.0 and
 .NET Framework 2.0**. It does not change or depend on the label-printing
 application, Crystal Reports, or installed Excel.
@@ -34,16 +37,20 @@ rounding, additions, invalid inputs, overflow, and Windows Forms input/output be
 
 Enter the shared addition and percentage for each of **5, 6, 7 and MRP**.
 In the item table, enter one **cost price per row**; use the blank bottom
-row to add another item. Click **Calculate all items** to fill the matrix:
+row to add another item. **Press Enter after entering or changing a cost
+price** to automatically calculate only that row and move to the next row.
+Finishing an edit with Tab or a mouse click also calculates only that row:
 **Sno. | Cost price | 5 | 6 | 7 | MRP**. The Sno. column stays narrow as the
 window is resized. Each item's MRP uses that item's
 calculated rate 7. The same addition/percentage rules apply to every item.
 
 Only cost-price cells and the eight shared rule inputs are editable.
 Serial numbers and calculated rates are read-only. Select cells and press
-Ctrl+C to copy the matrix with headers. To remove an item, select its row
-header and press Delete. Editing any input, adding a row, or deleting a row
-clears previous results so stale rates are not shown. Press Enter within the
+Ctrl+C to copy only the selected values, without column names. To remove an item, select its row
+header and press Delete. Editing a cost price clears only that row's results.
+Adding or deleting rows preserves other rows' results. Changing a shared
+addition or percentage clears all results; use F2 to recalculate all items.
+Press Enter within the
 table to finish editing and move to the next cost-price row.
 
 ### Keyboard shortcuts
@@ -51,8 +58,12 @@ table to finish editing and move to the next cost-price row.
 - On opening the calculator, focus starts in **5%**.
 - **Enter** moves through **5% -> 6% -> 7% -> MRP%**, then to the
   **first item's cost price** beside Sno. 1 (Sno. remains read-only).
-- In the item table, **Enter** commits the current cost price and moves
-  to the next row's cost price, adding rows as needed.
+- In the item table, **Enter** commits the current cost price, automatically
+  calculates only that item, and moves to the next row's cost price,
+  adding rows as needed. Invalid inputs display an error instead of advancing.
+- **Tab or clicking another cell/control** finishes a cost-price edit and
+  recalculates only that row, regardless of how editing started. Errors are
+  shown beside the row and in the status area without stealing mouse/Tab focus.
 - **F2** calculates all items from any field, including an active cost-price
   edit. Normal validation still applies.
 - **Clear** resets the form and returns focus to **5%**.
