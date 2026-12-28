@@ -12,3 +12,13 @@ Varient 2: Commit#e4316fbe66386d0aa8eaacccd8d21a4bea7908f8
 This varient contains all functionality including printing A4-56, printing from TVS label printer and printing from printing only labels.
 Default printing format selected in this is 100x25 which is 2x1 (cols x rows) TVS labels of size 2 inch x 1 inch each.
 This format uses blue color icon and after building this is renamed to TVS executable instead of VTBarcode.
+
+## Rate calculator
+
+The standalone [VT Rate Calculator](Rate%20Calculator/README.md) provides a
+Visual Studio 2005 / .NET Framework 2.0 Windows Forms UI for calculating
+an item-by-item matrix of 5, 6, 7 and MRP from multiple cost prices,
+shared editable additions, and shared editable percentages.
+It reproduces the supplied calculator workbook's rounding and rate-7-based
+MRP formula without requiring Excel. Open `Rate Calculator\RateCalculator.sln`
+to build and run it independently of the label-printing application.
