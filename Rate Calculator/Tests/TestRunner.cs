@@ -15,10 +15,14 @@ namespace RateCalculator
             {
                 TestWorkbookExamples();
                 TestRoundingAndAdditions();
+                TestAdjustedEndings();
+                TestZeroPercentageEndings();
+                TestStockFlowAndSamples();
                 TestInvalidModelInputs();
                 TestForm();
                 TestKeyboardFlow();
                 TestLeavingCostPrice();
+                TestCopyForBusy();
                 Console.WriteLine("PASS: " + assertions + " assertions.");
                 return 0;
             }
@@ -41,16 +45,16 @@ namespace RateCalculator
             decimal[,] examples = new decimal[,] {
                 {580m, 645m, 755m, 785m, 1650m},
                 {410m, 455m, 535m, 555m, 1170m},
-                {590m, 655m, 770m, 800m, 1680m},
+                {590m, 655m, 770m, 799m, 1680m},
                 {475m, 530m, 620m, 645m, 1355m}
             };
             for (int row = 0; row < examples.GetLength(0); row++)
             {
                 Check(RateCalculation.Calculate(examples[row, 0], 0m, 11m) == examples[row, 1], "Workbook rate 5");
                 Check(RateCalculation.Calculate(examples[row, 0], 0m, 30m) == examples[row, 2], "Workbook rate 6");
-                decimal rate7 = RateCalculation.Calculate(examples[row, 0], 0m, 35m);
+                decimal rate7 = RateCalculation.Calculate(examples[row, 0], 0m, 35m, true);
                 Check(rate7 == examples[row, 3], "Workbook rate 7");
-                Check(RateCalculation.Calculate(rate7, 0m, 110m) == examples[row, 4], "Workbook MRP");
+                Check(RateCalculation.Calculate(rate7, 0m, 110m, true) == examples[row, 4], "Workbook MRP");
             }
         }
 
@@ -61,7 +65,147 @@ namespace RateCalculator
             Check(RateCalculation.Calculate(0m, 0m, 0m) == 0m, "Zero price");
             Check(RateCalculation.Calculate(100m, 10m, 10m) == 125m, "Addition before markup");
             Check(RateCalculation.Calculate(100m, 0.5m, 12.5m) == 115m, "Fractional inputs");
-            Check(RateCalculation.Calculate(100m, 0m, 200m) == 300m, "Percentages over 100");
+            Check(RateCalculation.Calculate(100m, 0m, 200m) == 299m, "Percentages over 100 with whole-hundred adjustment");
+            decimal[,] hundreds = new decimal[,] {
+                {95m,95m}, {96m,99m}, {99m,99m}, {100m,99m},
+                {101m,105m}, {195m,195m}, {196m,199m}, {199m,199m},
+                {200m,199m}, {201m,205m}, {296m,299m}, {0m,0m}
+            };
+            for (int i = 0; i < hundreds.GetLength(0); i++)
+                Check(RateCalculation.Calculate(hundreds[i,0],0m,0m) == hundreds[i,1],
+                    "5/6 whole-hundred boundary " + hundreds[i,0]);
+        }
+
+        private static void TestAdjustedEndings()
+        {
+            decimal[,] cases = new decimal[,] {
+                {105m,99m}, {202m,199m}, {1107m,1099m},
+                {111m,125m}, {216m,225m}, {1121m,1125m},
+                {100m,99m}, {101m,99m}, {109m,99m}, {110m,125m},
+                {124m,125m}, {125m,125m}, {126m,130m}, {200m,199m},
+                {104.5m,99m}, {110.5m,125m}, {99m,99m}, {199m,199m}, {1099m,1099m},
+                {210m,225m}, {1110m,1125m},
+                {95m,95m}, {96m,99m}, {97m,99m}, {98m,99m},
+                {195m,195m}, {196m,199m}, {197m,199m}, {198m,199m},
+                {0m,0m}
+            };
+            for (int i = 0; i < cases.GetLength(0); i++)
+                Check(RateCalculation.Calculate(cases[i,0], 0m, 0m, true) == cases[i,1],
+                    "7/MRP special ending and boundary " + cases[i,0]);
+            Check(RateCalculation.Calculate(105m,0m,0m) == 105m, "5/6 are not adjusted");
+            Check(RateCalculation.Calculate(111m,0m,0m) == 115m, "5/6 retain multiple-of-five rounding");
+        }
+
+        private static void TestZeroPercentageEndings()
+        {
+            using (MainForm form = new MainForm())
+            {
+                form.Show();
+                string[] names = new string[] { "5", "6", "7", "MRP" };
+                foreach (string name in names)
+                    Box(form,"Percentage" + name).Text = "0";
+                DataGridView grid = (DataGridView)form.Controls.Find("Items",true)[0];
+                grid.Rows.Add(null,"110");
+                grid.Rows.Add(null,"109");
+                grid.Rows.Add(null,"202");
+                grid.Rows.Add(null,"96");
+                grid.Rows.Add(null,"196");
+                grid.Rows.Add(null,"101");
+                grid.Rows.Add(null,"201");
+                Calculate(form);
+                Check(Result(grid,0,"5") == "110" && Result(grid,0,"6") == "110", "5/6 unaffected for 110");
+                Check(Result(grid,0,"7") == "125" && Result(grid,0,"MRP") == "125", "110 produces 125 in 7/MRP");
+                Check(Result(grid,1,"7") == "99" && Result(grid,1,"MRP") == "99", "109 preserves 99 through MRP");
+                Check(Result(grid,2,"7") == "199" && Result(grid,2,"MRP") == "199", "202 preserves 199 through MRP");
+                Check(Result(grid,3,"5") == "99" && Result(grid,3,"6") == "99"
+                    && Result(grid,3,"7") == "99" && Result(grid,3,"MRP") == "99",
+                    "96 gives 99 for all rates");
+                Check(Result(grid,4,"5") == "199" && Result(grid,4,"6") == "199",
+                    "196 gives 199 for 5/6");
+                Check(Result(grid,5,"5") == "105" && Result(grid,5,"6") == "105",
+                    "101 retains normal rounding for 5/6");
+                Check(Result(grid,6,"5") == "205" && Result(grid,6,"6") == "205",
+                    "201 retains normal rounding for 5/6");
+                Check(Result(grid,4,"7") == "199" && Result(grid,4,"MRP") == "199",
+                    "196 gives 199 for 7/MRP");
+                grid.CurrentCell = grid.Rows[0].Cells["CostPrice"];
+                grid.BeginEdit(true);
+                ((TextBox)grid.EditingControl).Text = "109";
+                PressCommand(grid.EditingControl,Keys.Enter);
+                Check(Result(grid,0,"7") == "99" && Result(grid,0,"MRP") == "99", "Row-only recalculation preserves 99");
+            }
+        }
+
+        private static void TestStockFlowAndSamples()
+        {
+            using (MainForm form = new MainForm())
+            {
+                form.Show();
+                form.Activate();
+                Application.DoEvents();
+                string[] names = new string[] { "5", "6", "7", "MRP" };
+                for (int i = 0; i < names.Length; i++)
+                    Box(form, "Percentage" + names[i]).Text = i == 3 ? "110" : "0";
+                DataGridView grid = (DataGridView)form.Controls.Find("Items", true)[0];
+                Check(!grid.Columns["Stock"].ReadOnly && grid.Columns["Stock"].Index == 6, "Stock editable and last");
+                decimal[,] samples = new decimal[,] {
+                    {50m,50m,50m,50m,99m}, {55m,55m,55m,55m,125m},
+                    {105m,105m,105m,99m,199m}, {111m,115m,115m,125m,265m},
+                    {202m,205m,205m,199m,425m}, {216m,220m,220m,225m,475m},
+                    {1107m,1110m,1110m,1099m,2299m}, {1121m,1125m,1125m,1125m,2365m}
+                };
+                for (int row = 0; row < samples.GetLength(0); row++)
+                    grid.Rows.Add(null, samples[row,0].ToString(CultureInfo.CurrentCulture));
+                Calculate(form);
+                for (int row = 0; row < samples.GetLength(0); row++)
+                    for (int rate = 0; rate < 4; rate++)
+                        Check(Result(grid,row,names[rate]) == samples[row,rate+1].ToString(CultureInfo.CurrentCulture),
+                            "User sample rate matrix");
+                grid.CurrentCell = grid.Rows[0].Cells["CostPrice"];
+                grid.BeginEdit(true);
+                ((TextBox)grid.EditingControl).Text = "105";
+                PressCommand(grid.EditingControl, Keys.Enter);
+                Check(grid.CurrentCell.ColumnIndex == 6 && grid.CurrentCell.RowIndex == 0, "Enter cost to Stock");
+                ((TextBox)grid.EditingControl).Text = "12";
+                PressCommand(grid.EditingControl, Keys.Enter);
+                Check(grid.CurrentCell.RowIndex == 1 && grid.CurrentCell.ColumnIndex == 1, "Stock Enter to next CP");
+                Check(Convert.ToString(grid.Rows[0].Cells["Stock"].Value) == "12", "Stock saved");
+                PressCommand(grid.EditingControl, Keys.Shift | Keys.Tab);
+                Check(grid.CurrentCell.RowIndex == 0 && grid.CurrentCell.ColumnIndex == 6, "Backward CP to previous Stock");
+                PressCommand(grid.EditingControl, Keys.Shift | Keys.Tab);
+                Check(grid.CurrentCell.RowIndex == 0 && grid.CurrentCell.ColumnIndex == 1, "Backward Stock to CP");
+                PressCommand(grid.EditingControl, Keys.Shift | Keys.Tab);
+                Check(Box(form,"PercentageMRP").Focused, "Backward first CP to MRP%");
+                PressCommand(Box(form,"PercentageMRP"), Keys.Shift | Keys.Tab);
+                Check(Box(form,"Percentage7").Focused, "Backward percentage sequence");
+                grid.CurrentCell = grid.Rows[1].Cells["Stock"];
+                grid.BeginEdit(true);
+                PressCommand(grid.EditingControl, Keys.Enter);
+                Check(grid.CurrentCell.RowIndex == 2 && grid.CurrentCell.ColumnIndex == 1, "Empty Stock Enter advances");
+                Calculate(form);
+                Check(Convert.ToString(grid.Rows[0].Cells["Stock"].Value) == "12", "Calculate preserves Stock");
+                Box(form,"Percentage5").Text = "1";
+                Check(Convert.ToString(grid.Rows[0].Cells["Stock"].Value) == "12", "Rule invalidation preserves Stock");
+                Calculate(form);
+                grid.ClearSelection();
+                grid.Rows[0].Selected = true;
+                ((Button)form.Controls.Find("CopyForBusy",true)[0]).PerformClick();
+                Check(Clipboard.GetText() == "110\r\n105\r\n99\r\n199", "Busy excludes Stock from whole row");
+                grid.ClearSelection();
+                grid.Rows[0].Cells["Stock"].Selected = true;
+                ((Button)form.Controls.Find("CopyForBusy",true)[0]).PerformClick();
+                Check(form.Controls.Find("Status",true)[0].Text.IndexOf("Copy for Busy: select rate cells") == 0,
+                    "Stock-only selection is rejected");
+                grid.CurrentCell = grid.Rows[7].Cells["Stock"];
+                grid.BeginEdit(true);
+                PressCommand(grid.EditingControl, Keys.Enter);
+                Check(grid.CurrentCell.RowIndex == 8 && grid.CurrentCell.ColumnIndex == 1,
+                    "Empty last Stock advances to new item");
+                PressCommand(grid.EditingControl, Keys.Shift | Keys.Tab);
+                Check(grid.CurrentCell.RowIndex == 7 && grid.CurrentCell.ColumnIndex == 6,
+                    "Backward from empty new-item placeholder");
+                ClearAndCheck(form,grid,names);
+            }
         }
 
         private static void TestInvalidModelInputs()
@@ -100,7 +244,7 @@ namespace RateCalculator
             {
                 if (row.IsNewRow)
                     continue;
-                for (int column = 2; column < grid.Columns.Count; column++)
+                for (int column = 2; column < 6; column++)
                     Check(row.Cells[column].Value == null, "No stale or partial results");
             }
         }
@@ -146,7 +290,7 @@ namespace RateCalculator
                 string[,] expected = new string[,] {
                     {"645", "755", "785", "1650"},
                     {"455", "535", "555", "1170"},
-                    {"655", "770", "800", "1680"},
+                    {"655", "770", "799", "1680"},
                     {"530", "620", "645", "1355"}
                 };
                 for (int row = 0; row < 4; row++)
@@ -179,7 +323,7 @@ namespace RateCalculator
                 Check(Result(grid, 1, "MRP") == "1190", "Shared MRP addition applies to another item");
                 Box(form, "Percentage5").Text = "20";
                 Calculate(form);
-                Check(Result(grid, 0, "5") == "700", "User percentage applied");
+                Check(Result(grid, 0, "5") == "699", "User percentage applied with whole-hundred adjustment");
                 Check(Result(grid, 1, "5") == "495", "Shared percentage applied");
 
                 grid.Rows[0].Cells["CostPrice"].Value = "100";
@@ -309,6 +453,66 @@ namespace RateCalculator
             Check((bool)method.Invoke(control, arguments), "Shortcut handled: " + key);
         }
 
+        private static void TestCopyForBusy()
+        {
+            using (MainForm form = new MainForm())
+            {
+                form.Show();
+                string[] names = new string[] { "5", "6", "7", "MRP" };
+                string[] percentages = new string[] { "11", "30", "35", "110" };
+                for (int i = 0; i < names.Length; i++)
+                    Box(form, "Percentage" + names[i]).Text = percentages[i];
+                DataGridView grid = (DataGridView)form.Controls.Find("Items", true)[0];
+                grid.Rows.Add(null, "580");
+                grid.Rows.Add(null, "410");
+                Calculate(form);
+                Button copy = (Button)form.Controls.Find("CopyForBusy", true)[0];
+                grid.ClearSelection();
+                for (int column = 5; column >= 2; column--)
+                    grid.Rows[0].Cells[column].Selected = true;
+                copy.PerformClick();
+                Check(Clipboard.GetText(TextDataFormat.UnicodeText) == "645\r\n755\r\n785\r\n1650",
+                    "Busy copy transposes rates in column order without headers");
+                grid.ClearSelection();
+                grid.Rows[0].Cells["ResultMRP"].Selected = true;
+                grid.Rows[0].Cells["Result6"].Selected = true;
+                copy.PerformClick();
+                Check(Clipboard.GetText() == "755\r\n1650", "Busy copy supports selected subset");
+                grid.ClearSelection();
+                grid.Rows[1].Selected = true;
+                copy.PerformClick();
+                Check(Clipboard.GetText() == "455\r\n535\r\n555\r\n1170",
+                    "Whole-row Busy copy excludes cost price and serial number");
+                grid.ClearSelection();
+                grid.Rows[0].Cells["Result5"].Selected = true;
+                copy.PerformClick();
+                Check(Clipboard.GetText() == "645", "Single rate Busy copy");
+                grid.Rows[1].Cells["Result5"].Selected = true;
+                copy.PerformClick();
+                Check(form.Controls.Find("Status", true)[0].Text.IndexOf("Copy for Busy: select rates from only") == 0,
+                    "Multiple-row selection error");
+                grid.ClearSelection();
+                grid.Rows[0].Cells["CostPrice"].Selected = true;
+                copy.PerformClick();
+                Check(form.Controls.Find("Status",true)[0].Text.IndexOf("Copy for Busy: select rate cells") == 0,
+                    "Cost-only selection is rejected");
+                grid.ClearSelection();
+                copy.PerformClick();
+                Check(form.Controls.Find("Status", true)[0].Text.IndexOf("Copy for Busy: select calculated") == 0,
+                    "Empty selection error");
+                grid.Rows[0].Cells["CostPrice"].Value = "590";
+                grid.Rows[0].Cells["Result5"].Selected = true;
+                copy.PerformClick();
+                Check(form.Controls.Find("Status", true)[0].Text.IndexOf("Copy for Busy: calculate") == 0,
+                    "Uncalculated selection error");
+                grid.ClearSelection();
+                grid.Rows[grid.NewRowIndex].Cells["Result5"].Selected = true;
+                copy.PerformClick();
+                Check(form.Controls.Find("Status",true)[0].Text.IndexOf("Copy for Busy: select calculated") == 0,
+                    "Placeholder selection is rejected");
+            }
+        }
+
         private static void TestLeavingCostPrice()
         {
             using (MainForm form = new MainForm())
@@ -382,6 +586,8 @@ namespace RateCalculator
                 Check(grid.IsCurrentCellInEditMode, "First cost price ready for typing");
                 ((TextBox)grid.EditingControl).Text = "580";
                 PressCommand(grid.EditingControl, Keys.Enter);
+                Check(grid.CurrentCell.RowIndex == 0 && grid.CurrentCell.ColumnIndex == 6, "Cost Enter moves to Stock");
+                PressCommand(grid.EditingControl, Keys.Enter);
                 Check(grid.CurrentCell.RowIndex == 1 && grid.CurrentCell.ColumnIndex == 1, "Enter advances row");
                 Check(Convert.ToString(grid.Rows[0].Cells["CostPrice"].Value) == "580", "Enter commits cost");
                 Check(Result(grid, 0, "5") == "645" && Result(grid, 0, "MRP") == "1650",
@@ -401,11 +607,13 @@ namespace RateCalculator
                 System.Reflection.MethodInfo dialogKey = grid.GetType().GetMethod("ProcessDialogKey",
                     System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
                 Check((bool)dialogKey.Invoke(grid, new object[] { Keys.Enter }), "Non-editing Enter handled");
+                PressCommand(grid.EditingControl, Keys.Enter);
                 Check(grid.CurrentCell.RowIndex == 2, "Non-editing Enter advances to new row");
                 ((TextBox)grid.EditingControl).Text = "590";
                 System.Reflection.MethodInfo gridKey = grid.GetType().GetMethod("ProcessDataGridViewKey",
                     System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
                 Check((bool)gridKey.Invoke(grid, new object[] { new KeyEventArgs(Keys.Enter) }), "Grid Enter handled");
+                PressCommand(grid.EditingControl, Keys.Enter);
                 Check(grid.CurrentCell.RowIndex == 3, "Repeated Enter advances another row");
                 Check(Result(grid, 2, "MRP") == "1680", "Enter calculates subsequent added item");
                 ((TextBox)grid.EditingControl).Text = "475";
@@ -428,6 +636,7 @@ namespace RateCalculator
                     "Other item results remain calculated after advancing");
                 Check(otherResultChanges == 0, "Editing and calculating one row never writes other result cells");
                 grid.CellValueChanged -= observeOtherResults;
+                PressCommand(grid.EditingControl, Keys.Enter);
                 ((TextBox)grid.EditingControl).Text = "invalid";
                 PressCommand(grid.EditingControl, Keys.Enter);
                 Check(grid.CurrentCell.RowIndex == 1, "Invalid Enter does not advance");

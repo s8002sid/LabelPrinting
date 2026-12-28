@@ -73,14 +73,14 @@ namespace RateCalculator
             items.RowHeadersWidth = 30;
             items.BackgroundColor = SystemColors.Window;
             items.ClipboardCopyMode = DataGridViewClipboardCopyMode.EnableWithoutHeaderText;
-            string[] columnNames = new string[] { "Item", "CostPrice", "Result5", "Result6", "Result7", "ResultMRP" };
-            string[] headings = new string[] { "Sno.", "Cost price", "5", "6", "7", "MRP" };
+            string[] columnNames = new string[] { "Item", "CostPrice", "Result5", "Result6", "Result7", "ResultMRP", "Stock" };
+            string[] headings = new string[] { "Sno.", "Cost price", "5", "6", "7", "MRP", "Stock" };
             for (int i = 0; i < columnNames.Length; i++)
             {
                 DataGridViewTextBoxColumn column = new DataGridViewTextBoxColumn();
                 column.Name = columnNames[i];
                 column.HeaderText = headings[i];
-                column.ReadOnly = i != 1;
+                column.ReadOnly = i != 1 && i != 6;
                 column.SortMode = DataGridViewColumnSortMode.NotSortable;
                 if (i == 0)
                 {
@@ -98,6 +98,7 @@ namespace RateCalculator
             items.RowsAdded += ItemRowsChanged;
             items.RowsRemoved += ItemRowsChanged;
             items.EnterPressed += NextItem;
+            items.BackwardRequested += PreviousItem;
             items.CalculateRequested += CalculateClicked;
             layout.Controls.Add(items, 0, 2);
 
@@ -111,14 +112,20 @@ namespace RateCalculator
             clear.Text = "Clear";
             clear.AutoSize = true;
             clear.Click += ClearClicked;
+            Button copyForBusy = new Button();
+            copyForBusy.Name = "CopyForBusy";
+            copyForBusy.Text = "Copy for Busy";
+            copyForBusy.AutoSize = true;
+            copyForBusy.Click += CopyForBusyClicked;
             FlowLayoutPanel actions = new FlowLayoutPanel();
             actions.Dock = DockStyle.Fill;
             actions.FlowDirection = FlowDirection.RightToLeft;
             actions.Controls.Add(calculate);
             actions.Controls.Add(clear);
+            actions.Controls.Add(copyForBusy);
             layout.Controls.Add(actions, 0, 3);
 
-            Label formula = CreateLabel("Enter: 5% -> 6% -> 7% -> MRP% -> first cost price; then next row.\r\nLeave an edited cost price (Enter / Tab / click): Calculate only this row. F2: Calculate all items.\r\n5 / 6 / 7 use cost price. MRP uses rate 7. Round to a whole number, then up to a multiple of 5.");
+            Label formula = CreateLabel("Enter / Tab: 5% -> 6% -> 7% -> MRP% -> Cost price -> Stock -> next Cost price.\r\nShift+Tab: Backward. Leave cost price: Calculate this row. F2: Calculate all. Stock is optional.\r\nAll rates: whole hundreds -> previous 99. 7/MRP only: 00-09 -> previous 99 (>100); 10-24 -> 25.");
             formula.Dock = DockStyle.Fill;
             layout.Controls.Add(formula, 0, 4);
             status.Name = "Status";
@@ -140,12 +147,19 @@ namespace RateCalculator
                 CalculateClicked(this, EventArgs.Empty);
                 return true;
             }
-            if (keyData == Keys.Enter)
+            if (keyData == Keys.Enter || keyData == Keys.Tab || keyData == (Keys.Shift | Keys.Tab))
             {
                 for (int i = 0; i < percentages.Length; i++)
                 {
                     if (!percentages[i].Focused)
                         continue;
+                    if (keyData == (Keys.Shift | Keys.Tab))
+                    {
+                        if (i == 0)
+                            return base.ProcessCmdKey(ref msg, keyData);
+                        percentages[i - 1].Focus();
+                        return true;
+                    }
                     if (i < percentages.Length - 1)
                         percentages[i + 1].Focus();
                     else
@@ -158,7 +172,12 @@ namespace RateCalculator
 
         private void FocusCostPrice(int rowIndex)
         {
-            items.CurrentCell = items.Rows[rowIndex].Cells["CostPrice"];
+            FocusItemCell(rowIndex, "CostPrice");
+        }
+
+        private void FocusItemCell(int rowIndex, string columnName)
+        {
+            items.CurrentCell = items.Rows[rowIndex].Cells[columnName];
             items.Focus();
             items.BeginEdit(true);
         }
@@ -166,6 +185,7 @@ namespace RateCalculator
         private void NextItem(object sender, EventArgs e)
         {
             int rowIndex = items.CurrentCell == null ? 0 : items.CurrentCell.RowIndex;
+            bool fromStock = items.CurrentCell != null && items.CurrentCell.ColumnIndex == 6;
             if (!CommitCostPrice())
             {
                 status.ForeColor = Color.Firebrick;
@@ -174,9 +194,32 @@ namespace RateCalculator
             }
             if (rowIndex == items.NewRowIndex)
                 items.Rows.Add();
-            if (!CalculateRows(rowIndex, 1))
+            if (!fromStock && !CalculateRows(rowIndex, 1))
                 return;
-            FocusCostPrice(rowIndex + 1);
+            if (fromStock)
+                FocusCostPrice(rowIndex + 1);
+            else
+                FocusItemCell(rowIndex, "Stock");
+        }
+
+        private void PreviousItem(object sender, EventArgs e)
+        {
+            int rowIndex = items.CurrentCell == null ? 0 : items.CurrentCell.RowIndex;
+            bool fromStock = items.CurrentCell != null && items.CurrentCell.ColumnIndex == 6;
+            if (!CommitCostPrice())
+            {
+                status.ForeColor = Color.Firebrick;
+                status.Text = "Finish editing the cell before moving backward.";
+                return;
+            }
+            if (!fromStock && !items.Rows[rowIndex].IsNewRow && !CalculateRows(rowIndex, 1))
+                return;
+            if (fromStock)
+                FocusCostPrice(rowIndex);
+            else if (rowIndex > 0)
+                FocusItemCell(rowIndex - 1, "Stock");
+            else
+                percentages[3].Focus();
         }
 
         private static Label CreateLabel(string text)
@@ -222,6 +265,62 @@ namespace RateCalculator
             percentages[0].Focus();
         }
 
+        private void CopyForBusyClicked(object sender, EventArgs e)
+        {
+            int rowIndex = -1;
+            foreach (DataGridViewCell cell in items.SelectedCells)
+            {
+                if (rowIndex >= 0 && rowIndex != cell.RowIndex)
+                {
+                    status.ForeColor = Color.Firebrick;
+                    status.Text = "Copy for Busy: select rates from only one item row.";
+                    return;
+                }
+                rowIndex = cell.RowIndex;
+            }
+            if (rowIndex < 0 || items.Rows[rowIndex].IsNewRow)
+            {
+                status.ForeColor = Color.Firebrick;
+                status.Text = "Copy for Busy: select calculated rates from one item row.";
+                return;
+            }
+            System.Text.StringBuilder text = new System.Text.StringBuilder();
+            for (int column = 2; column < 6; column++)
+            {
+                DataGridViewCell cell = items.Rows[rowIndex].Cells[column];
+                if (!cell.Selected)
+                    continue;
+                string value = Convert.ToString(cell.Value, CultureInfo.CurrentCulture);
+                if (value.Length == 0)
+                {
+                    status.ForeColor = Color.Firebrick;
+                    status.Text = "Copy for Busy: calculate the selected row before copying.";
+                    return;
+                }
+                if (text.Length > 0)
+                    text.Append("\r\n");
+                text.Append(value);
+            }
+            if (text.Length == 0)
+            {
+                status.ForeColor = Color.Firebrick;
+                status.Text = "Copy for Busy: select rate cells (5 / 6 / 7 / MRP), not just cost price, Sno., or Stock.";
+                return;
+            }
+            try
+            {
+                Clipboard.SetText(text.ToString(), TextDataFormat.UnicodeText);
+            }
+            catch (System.Runtime.InteropServices.ExternalException)
+            {
+                status.ForeColor = Color.Firebrick;
+                status.Text = "The clipboard is busy. Try Copy for Busy again.";
+                return;
+            }
+            status.ForeColor = Color.DarkGreen;
+            status.Text = "Selected rates copied vertically for Busy (without headers).";
+        }
+
         private void ClearResults()
         {
             foreach (DataGridViewRow row in items.Rows)
@@ -235,7 +334,7 @@ namespace RateCalculator
         private void ClearRowResults(DataGridViewRow row)
         {
             row.ErrorText = "";
-            for (int i = 2; i < items.Columns.Count; i++)
+            for (int i = 2; i < 6; i++)
                 row.Cells[i].Value = null;
         }
 
@@ -354,8 +453,8 @@ namespace RateCalculator
                 try
                 {
                     for (int i = 0; i < 3; i++)
-                        calculated[rowIndex, i] = RateCalculation.Calculate(cost, additionValues[i], percentageValues[i]);
-                    calculated[rowIndex, 3] = RateCalculation.Calculate(calculated[rowIndex, 2], additionValues[3], percentageValues[3]);
+                        calculated[rowIndex, i] = RateCalculation.Calculate(cost, additionValues[i], percentageValues[i], i == 2);
+                    calculated[rowIndex, 3] = RateCalculation.Calculate(calculated[rowIndex, 2], additionValues[3], percentageValues[3], true);
                 }
                 catch (OverflowException)
                 {
@@ -381,12 +480,15 @@ namespace RateCalculator
     {
         public event EventHandler EnterPressed;
         public event EventHandler CalculateRequested;
+        public event EventHandler BackwardRequested;
 
         private bool HandleShortcut(Keys keyData)
         {
             EventHandler handler;
-            if (keyData == Keys.Enter)
+            if (keyData == Keys.Enter || keyData == Keys.Tab)
                 handler = EnterPressed;
+            else if (keyData == (Keys.Shift | Keys.Tab))
+                handler = BackwardRequested;
             else if (keyData == Keys.F2)
                 handler = CalculateRequested;
             else
